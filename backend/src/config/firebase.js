@@ -1,12 +1,11 @@
+
 /**
  * Firebase Admin SDK initialization.
- * Used for server-side verification of phone OTP tokens.
+ * Uses environment variables instead of a local service-account file.
  */
 
 const admin = require("firebase-admin");
 const logger = require("../utils/logger");
-
-const serviceAccount = require("../../firebase-service-account.json");
 
 let firebaseApp = null;
 let firebaseAuth = null;
@@ -16,31 +15,37 @@ function initializeFirebase() {
     if (admin.apps.length > 0) {
       firebaseApp = admin.apps[0];
     } else {
+      const projectId = process.env.FIREBASE_PROJECT_ID;
+      const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
+      const privateKey = process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, "\n");
+
+      if (!projectId || !clientEmail || !privateKey) {
+        logger.warn("Firebase Admin credentials are not configured");
+        return null;
+      }
+
       firebaseApp = admin.initializeApp({
-        credential: admin.credential.cert(serviceAccount),
+        credential: admin.credential.cert({
+          projectId,
+          clientEmail,
+          privateKey,
+        }),
       });
 
-      logger.info("✅ Firebase Admin SDK initialized");
+      logger.info("Firebase Admin SDK initialized");
     }
 
-    firebaseAuth = admin.auth();
+    firebaseAuth = admin.auth(firebaseApp);
     return firebaseAuth;
   } catch (error) {
-    logger.error(`❌ Firebase initialization failed: ${error.message}`);
+    logger.error(`Firebase initialization failed: ${error.message}`);
     return null;
   }
 }
 
 async function verifyFirebaseToken(idToken) {
   if (!firebaseAuth) {
-    logger.warn(
-      "Firebase not configured – using placeholder token verification",
-    );
-
-    return {
-      uid: `placeholder_${Date.now()}`,
-      phone_number: "+910000000000",
-    };
+    throw new Error("Firebase authentication is not initialized");
   }
 
   return firebaseAuth.verifyIdToken(idToken);
@@ -48,22 +53,14 @@ async function verifyFirebaseToken(idToken) {
 
 async function getOrCreateFirebaseUser(phone) {
   if (!firebaseAuth) {
-    return {
-      uid: `placeholder_${Date.now()}`,
-      phoneNumber: phone,
-    };
+    throw new Error("Firebase authentication is not initialized");
   }
 
   try {
-    const user = await firebaseAuth.getUserByPhoneNumber(phone);
-    return user;
+    return await firebaseAuth.getUserByPhoneNumber(phone);
   } catch (error) {
     if (error.code === "auth/user-not-found") {
-      const newUser = await firebaseAuth.createUser({
-        phoneNumber: phone,
-      });
-
-      return newUser;
+      return await firebaseAuth.createUser({ phoneNumber: phone });
     }
 
     throw error;
@@ -75,3 +72,4 @@ module.exports = {
   verifyFirebaseToken,
   getOrCreateFirebaseUser,
 };
+
